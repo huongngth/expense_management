@@ -19,7 +19,8 @@ The system is structured as a decoupled monorepo:
 2. **Asset & Liability Tracking**: Manages wallets, credit cards, bank accounts, and cash balances with real-time assets vs. liabilities net worth calculation.
 3. **Atomic Balance Adjustments**: Enforces transaction safety; adding, editing, or deleting transactions automatically updates the corresponding account balance.
 4. **Category Budget Caps**: Sets limits for specific categories with real-time aggregated spending feedback (On Track, Warning, and Exceeded statuses).
-5. **Autonomous Seeding**: Automatically seeds basic categories and a cash wallet upon user registration.
+5. **Internal Account Transfers**: Supports `TRANSFER` transactions between accounts. Transfers decrease the source account, increase the destination account, keep total assets unchanged, and are excluded from dashboard income/expense totals.
+6. **Autonomous Seeding**: Automatically seeds basic categories and a cash wallet upon user registration.
 
 ---
 
@@ -45,13 +46,16 @@ npm install
 # Run database migrations and generate the Prisma client
 npx prisma migrate dev --name init
 
+# Seed demo data, including July transactions and an internal transfer example
+npm run prisma:seed
+
 # Boot the API server in hot-reload development mode
 npm run dev
 ```
 
 * The database is initialized at `backend/prisma/dev.db`.
 * The backend server runs locally on **`http://localhost:5001`**.
-* It automatically runs the seed script during migrations to populate data.
+* Run `npm run prisma:seed` after migrations to populate the demo account and dashboard data.
 
 ### 2. Setup the Frontend Client
 

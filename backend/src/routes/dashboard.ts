@@ -12,6 +12,13 @@ const getMonthName = (date: Date) => {
   return date.toLocaleString('en-US', { month: 'short' });
 };
 
+const recentTransactionInclude = {
+  category: true,
+  account: true,
+  fromAccount: true,
+  toAccount: true,
+} as any;
+
 // GET /api/dashboard/summary
 router.get('/summary', async (req: Request, res: Response) => {
   try {
@@ -212,20 +219,26 @@ router.get('/summary', async (req: Request, res: Response) => {
           lte: periodEnd,
         },
       },
-      include: { category: true, account: true },
+      include: recentTransactionInclude,
       orderBy: { transactionDate: 'desc' },
       take: 5,
     });
 
-    const recentTransactions = recentDb.map((tx) => ({
+    const recentTransactions = recentDb.map((tx: any) => ({
       id: tx.id,
       type: tx.type,
       amount: tx.amount,
       categoryId: tx.categoryId,
-      categoryName: tx.category?.name || 'Unknown',
-      categoryColor: tx.category?.color || '#64748B',
+      categoryName: tx.type === 'TRANSFER' ? 'Chuyển khoản nội bộ' : tx.category?.name || 'Unknown',
+      categoryColor: tx.type === 'TRANSFER' ? '#64748B' : tx.category?.color || '#64748B',
       accountId: tx.accountId,
-      accountName: tx.account?.name || 'Unknown',
+      accountName: tx.type === 'TRANSFER'
+        ? `${tx.fromAccount?.name || 'Unknown'} -> ${tx.toAccount?.name || 'Unknown'}`
+        : tx.account?.name || 'Unknown',
+      fromAccountId: tx.fromAccountId,
+      fromAccountName: tx.fromAccount?.name || null,
+      toAccountId: tx.toAccountId,
+      toAccountName: tx.toAccount?.name || null,
       transactionDate: tx.transactionDate.toISOString(),
       description: tx.description,
     }));
