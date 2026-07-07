@@ -29,11 +29,15 @@ interface Transaction {
   id: string;
   type: string;
   amount: number;
-  categoryId: string;
+  categoryId?: string | null;
   categoryName: string;
   categoryColor: string;
-  accountId: string;
+  accountId?: string | null;
   accountName: string;
+  fromAccountId?: string | null;
+  fromAccountName?: string | null;
+  toAccountId?: string | null;
+  toAccountName?: string | null;
   transactionDate: string;
   description: string;
 }
@@ -64,6 +68,8 @@ export function Transactions() {
   const [amount, setAmount] = useState('');
   const [type, setType] = useState('EXPENSE');
   const [accountId, setAccountId] = useState('');
+  const [fromAccountId, setFromAccountId] = useState('');
+  const [toAccountId, setToAccountId] = useState('');
   const [categoryId, setCategoryId] = useState('');
   const [transactionDate, setTransactionDate] = useState(new Date().toISOString().split('T')[0]);
   const [error, setError] = useState('');
@@ -78,7 +84,11 @@ export function Transactions() {
       setCategories(catsData);
       setAccounts(accsData);
       if (catsData.length > 0) setCategoryId(catsData[0].id);
-      if (accsData.length > 0) setAccountId(accsData[0].id);
+      if (accsData.length > 0) {
+        setAccountId(accsData[0].id);
+        setFromAccountId(accsData[0].id);
+      }
+      if (accsData.length > 1) setToAccountId(accsData[1].id);
     } catch (err) {
       console.error('Error fetching categories/accounts:', err);
     }
@@ -118,6 +128,11 @@ export function Transactions() {
 
   // Synchronize categoryId when transaction type changes to prevent mismatch
   useEffect(() => {
+    if (type === 'TRANSFER') {
+      setCategoryId('');
+      return;
+    }
+
     const filtered = categories.filter(c => type === 'ALL' || c.type === type);
     if (filtered.length > 0) {
       const isCurrentValid = filtered.some(c => c.id === categoryId);
@@ -131,26 +146,48 @@ export function Transactions() {
 
   const handleAddTransaction = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!description.trim() || !amount || !accountId || !categoryId) return;
+    if (!description.trim() || !amount) return;
 
-    // Check balance if type is EXPENSE
+    if (type === 'TRANSFER' && (!fromAccountId || !toAccountId || fromAccountId === toAccountId)) {
+      setError('Vui lòng chọn hai tài khoản khác nhau để chuyển tiền.');
+      return;
+    }
+
+    if (type !== 'TRANSFER' && (!accountId || !categoryId)) return;
+
+    // Check balance if type is EXPENSE or TRANSFER
     const selectedAccount = accounts.find(a => a.id === accountId);
     if (type === 'EXPENSE' && selectedAccount && parseFloat(amount) > selectedAccount.balance) {
       setError(`Không thể chọn tài khoản ${selectedAccount.name} do không đủ số dư (Số dư hiện tại: ${formatVND(selectedAccount.balance)}).`);
       return;
     }
 
+    const selectedFromAccount = accounts.find(a => a.id === fromAccountId);
+    if (type === 'TRANSFER' && selectedFromAccount && parseFloat(amount) > selectedFromAccount.balance) {
+      setError(`Tài khoản nguồn ${selectedFromAccount.name} không đủ số dư (Số dư hiện tại: ${formatVND(selectedFromAccount.balance)}).`);
+      return;
+    }
+
     setIsSubmitting(true);
     setError('');
     try {
-      await api.post('/api/transactions', {
+      const payload = type === 'TRANSFER' ? {
+        type,
+        amount: parseFloat(amount),
+        description,
+        transactionDate: new Date(transactionDate).toISOString(),
+        fromAccountId,
+        toAccountId,
+      } : {
         type,
         amount: parseFloat(amount),
         description,
         transactionDate: new Date(transactionDate).toISOString(),
         accountId,
-        categoryId
-      });
+        categoryId,
+      };
+
+      await api.post('/api/transactions', payload);
       setDescription('');
       setAmount('');
       setTransactionDate(new Date().toISOString().split('T')[0]);
@@ -185,7 +222,20 @@ export function Transactions() {
   };
 
   const selectedAccount = accounts.find(a => a.id === accountId);
+  const selectedFromAccount = accounts.find(a => a.id === fromAccountId);
   const isOverdrawn = type === 'EXPENSE' && selectedAccount && amount && parseFloat(amount) > selectedAccount.balance;
+  const isTransferOverdrawn = type === 'TRANSFER' && selectedFromAccount && amount && parseFloat(amount) > selectedFromAccount.balance;
+  const isSameTransferAccount = type === 'TRANSFER' && fromAccountId && toAccountId && fromAccountId === toAccountId;
+  const amountClass = (transactionType: string) => {
+    if (transactionType === 'INCOME') return 'text-emerald-600';
+    if (transactionType === 'TRANSFER') return 'text-sky-600';
+    return 'text-slate-800';
+  };
+  const amountPrefix = (transactionType: string) => {
+    if (transactionType === 'INCOME') return '+';
+    if (transactionType === 'EXPENSE') return '-';
+    return '';
+  };
 
   return (
     <div className="h-full flex flex-col space-y-4 max-w-6xl mx-auto">
@@ -269,8 +319,8 @@ export function Transactions() {
                           </span>
                         </td>
                         <td className="px-6 py-4 whitespace-nowrap text-sm text-slate-500">{txn.accountName}</td>
-                        <td className={`px-6 py-4 whitespace-nowrap text-sm font-bold font-mono text-right ${txn.type === 'INCOME' ? 'text-emerald-600' : 'text-slate-800'}`}>
-                          {txn.type === 'INCOME' ? '+' : '-'}
+                        <td className={`px-6 py-4 whitespace-nowrap text-sm font-bold font-mono text-right ${amountClass(txn.type)}`}>
+                          {amountPrefix(txn.type)}
                           {formatVND(txn.amount)}
                         </td>
                         <td className="px-6 py-4 whitespace-nowrap text-center text-sm font-medium">
@@ -293,8 +343,8 @@ export function Transactions() {
                   <div key={txn.id} className="p-4 bg-white hover:bg-slate-50 relative group">
                     <div className="flex justify-between items-start mb-2">
                       <p className="text-sm font-medium text-slate-800 line-clamp-1">{txn.description}</p>
-                      <p className={`text-sm font-bold font-mono whitespace-nowrap ml-2 ${txn.type === 'INCOME' ? 'text-emerald-600' : 'text-slate-800'}`}>
-                        {txn.type === 'INCOME' ? '+' : '-'}
+                      <p className={`text-sm font-bold font-mono whitespace-nowrap ml-2 ${amountClass(txn.type)}`}>
+                        {amountPrefix(txn.type)}
                         {formatVND(txn.amount)}
                       </p>
                     </div>
@@ -368,7 +418,7 @@ export function Transactions() {
               {/* Type Filter */}
               <div>
                 <label className="block text-sm font-medium text-slate-700 mb-2">Loại</label>
-                <div className="flex gap-2">
+                <div className="grid grid-cols-2 gap-2">
                   <button
                     onClick={() => { setFilterType('ALL'); setCurrentPage(1); }}
                     className={`flex-1 py-1.5 px-3 rounded-md border text-sm font-medium transition-colors ${filterType === 'ALL' ? 'bg-slate-900 border-slate-900 text-white' : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'}`}
@@ -386,6 +436,12 @@ export function Transactions() {
                     className={`flex-1 py-1.5 px-3 rounded-md border text-sm font-medium transition-colors ${filterType === 'EXPENSE' ? 'bg-red-600 border-red-600 text-white' : 'border-slate-200 bg-white text-red-600 hover:bg-red-50'}`}
                   >
                     Chi tiêu
+                  </button>
+                  <button
+                    onClick={() => { setFilterType('TRANSFER'); setCurrentPage(1); }}
+                    className={`flex-1 py-1.5 px-3 rounded-md border text-sm font-medium transition-colors ${filterType === 'TRANSFER' ? 'bg-sky-600 border-sky-600 text-white' : 'border-slate-200 bg-white text-sky-600 hover:bg-sky-50'}`}
+                  >
+                    Chuyển khoản
                   </button>
                 </div>
               </div>
@@ -494,6 +550,7 @@ export function Transactions() {
                   >
                     <option value="EXPENSE">Chi tiêu</option>
                     <option value="INCOME">Thu nhập</option>
+                    <option value="TRANSFER">Chuyển nội bộ</option>
                   </select>
                 </div>
                 <div>
@@ -511,47 +568,96 @@ export function Transactions() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-sm font-medium text-slate-700 mb-1">
-                    Tài khoản
-                  </label>
-                  <select
-                    required
-                    value={accountId}
-                    onChange={(e) => setAccountId(e.target.value)}
-                    className={`input-field ${isOverdrawn ? 'border-red-500 focus:ring-red-500 focus:border-red-500 bg-red-50/20' : ''}`}
-                  >
-                    <option value="" disabled>Chọn tài khoản</option>
-                    {accounts.map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {a.name} ({formatVND(a.balance)})
-                      </option>
-                    ))}
-                  </select>
-                  {isOverdrawn && selectedAccount && (
-                    <p className="mt-1 text-xs text-red-600 font-semibold animate-pulse">
-                      Không đủ số dư
-                    </p>
-                  )}
+              {type === 'TRANSFER' ? (
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-sm font-medium text-slate-700 mb-1">
+                      Tài khoản nguồn
+                    </label>
+                    <select
+                      required
+                      value={fromAccountId}
+                      onChange={(e) => setFromAccountId(e.target.value)}
+                      className={`input-field ${(isTransferOverdrawn || isSameTransferAccount) ? 'border-red-500 focus:ring-red-500 focus:border-red-500 bg-red-50/20' : ''}`}
+                    >
+                      <option value="" disabled>Chọn tài khoản nguồn</option>
+                      {accounts.map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {a.name} ({formatVND(a.balance)})
+                        </option>
+                      ))}
+                    </select>
+                    {isTransferOverdrawn && selectedFromAccount && (
+                      <p className="mt-1 text-xs text-red-600 font-semibold animate-pulse">
+                        Không đủ số dư
+                      </p>
+                    )}
+                  </div>
+                  <div>
+                    <label className="block text-sm font-medium text-slate-700 mb-1">
+                      Tài khoản đích
+                    </label>
+                    <select
+                      required
+                      value={toAccountId}
+                      onChange={(e) => setToAccountId(e.target.value)}
+                      className={`input-field ${isSameTransferAccount ? 'border-red-500 focus:ring-red-500 focus:border-red-500 bg-red-50/20' : ''}`}
+                    >
+                      <option value="" disabled>Chọn tài khoản đích</option>
+                      {accounts.map((a) => (
+                        <option key={a.id} value={a.id}>{a.name}</option>
+                      ))}
+                    </select>
+                    {isSameTransferAccount && (
+                      <p className="mt-1 text-xs text-red-600 font-semibold animate-pulse">
+                        Phải khác tài khoản nguồn
+                      </p>
+                    )}
+                  </div>
                 </div>
-                <div>
-                  <label className="block text-sm font-medium text-slate-700 mb-1">
-                    Danh mục
-                  </label>
-                  <select
-                    required
-                    value={categoryId}
-                    onChange={(e) => setCategoryId(e.target.value)}
-                    className="input-field"
-                  >
-                    <option value="" disabled>Chọn danh mục</option>
-                    {categories.filter(c => type === 'ALL' || c.type === type).map((c) => (
-                      <option key={c.id} value={c.id}>{c.name}</option>
-                    ))}
-                  </select>
+              ) : (
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-sm font-medium text-slate-700 mb-1">
+                      Tài khoản
+                    </label>
+                    <select
+                      required
+                      value={accountId}
+                      onChange={(e) => setAccountId(e.target.value)}
+                      className={`input-field ${isOverdrawn ? 'border-red-500 focus:ring-red-500 focus:border-red-500 bg-red-50/20' : ''}`}
+                    >
+                      <option value="" disabled>Chọn tài khoản</option>
+                      {accounts.map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {a.name} ({formatVND(a.balance)})
+                        </option>
+                      ))}
+                    </select>
+                    {isOverdrawn && selectedAccount && (
+                      <p className="mt-1 text-xs text-red-600 font-semibold animate-pulse">
+                        Không đủ số dư
+                      </p>
+                    )}
+                  </div>
+                  <div>
+                    <label className="block text-sm font-medium text-slate-700 mb-1">
+                      Danh mục
+                    </label>
+                    <select
+                      required
+                      value={categoryId}
+                      onChange={(e) => setCategoryId(e.target.value)}
+                      className="input-field"
+                    >
+                      <option value="" disabled>Chọn danh mục</option>
+                      {categories.filter(c => type === 'ALL' || c.type === type).map((c) => (
+                        <option key={c.id} value={c.id}>{c.name}</option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
-              </div>
+              )}
 
               <div>
                 <label className="block text-sm font-medium text-slate-700 mb-1">

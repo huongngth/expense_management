@@ -44,6 +44,8 @@ interface DashboardData {
     categoryName: string;
     categoryColor: string;
     accountName: string;
+    fromAccountName?: string | null;
+    toAccountName?: string | null;
     transactionDate: string;
     description: string;
   }>;
@@ -126,6 +128,16 @@ export function Dashboard() {
   const trendData = data?.trendData || [];
   const categoryStats = data?.categoryStats || [];
   const recentTransactions = data?.recentTransactions || [];
+  const amountClass = (transactionType: string) => {
+    if (transactionType === "INCOME") return "text-emerald-600";
+    if (transactionType === "TRANSFER") return "text-sky-600";
+    return "text-slate-800";
+  };
+  const amountPrefix = (transactionType: string) => {
+    if (transactionType === "INCOME") return "+";
+    if (transactionType === "EXPENSE") return "-";
+    return "";
+  };
 
   return (
     <div className="space-y-6">
@@ -441,9 +453,9 @@ export function Dashboard() {
                     </div>
                     <div className="text-right">
                       <p
-                        className={`text-sm font-bold font-mono ${txn.type === "INCOME" ? "text-emerald-600" : "text-slate-800"}`}
+                        className={`text-sm font-bold font-mono ${amountClass(txn.type)}`}
                       >
-                        {txn.type === "INCOME" ? "+" : "-"}
+                        {amountPrefix(txn.type)}
                         {formatVND(txn.amount)}
                       </p>
                       <p className="text-xs text-slate-500 mt-0.5">

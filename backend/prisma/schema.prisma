@@ -30,7 +30,9 @@ model Account {
   currency     String        @default("VND")
   userId       String
   user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
-  transactions Transaction[]
+  transactions Transaction[] @relation("AccountTransactions")
+  outgoingTransfers Transaction[] @relation("TransferFromAccount")
+  incomingTransfers Transaction[] @relation("TransferToAccount")
   createdAt    DateTime      @default(now())
   updatedAt    DateTime      @updatedAt
 }
@@ -53,16 +55,20 @@ model Category {
 
 model Transaction {
   id              String   @id @default(uuid())
-  type            String   // 'EXPENSE' | 'INCOME'
+  type            String   // 'EXPENSE' | 'INCOME' | 'TRANSFER'
   amount          Float
   description     String
   transactionDate DateTime
   userId          String
   user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  accountId       String
-  account         Account  @relation(fields: [accountId], references: [id], onDelete: Cascade)
-  categoryId      String
-  category        Category @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  accountId       String?
+  account         Account? @relation("AccountTransactions", fields: [accountId], references: [id], onDelete: Cascade)
+  categoryId      String?
+  category        Category? @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  fromAccountId   String?
+  fromAccount     Account? @relation("TransferFromAccount", fields: [fromAccountId], references: [id], onDelete: Cascade)
+  toAccountId     String?
+  toAccount       Account? @relation("TransferToAccount", fields: [toAccountId], references: [id], onDelete: Cascade)
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 }
