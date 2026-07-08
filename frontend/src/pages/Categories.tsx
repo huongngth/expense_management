@@ -10,7 +10,16 @@ import {
   Briefcase,
   Gift,
   X,
-  Target
+  Target,
+  HeartPulse,
+  Plane,
+  Home,
+  Receipt,
+  Coffee,
+  GraduationCap,
+  PiggyBank,
+  WalletCards,
+  CircleDollarSign
 } from 'lucide-react';
 import { api } from '../lib/api';
 import { formatVND } from '../lib/mockData';
@@ -22,6 +31,10 @@ interface BudgetInfo {
   percentUsed: number;
   startDate: string;
   endDate: string;
+  budgetCount?: number;
+  originalAmountLimit?: number;
+  configuredLimit?: number;
+  uncoveredSpent?: number;
 }
 
 interface Category {
@@ -88,6 +101,7 @@ export function Categories() {
   const [budgetAmountLimit, setBudgetAmountLimit] = useState('');
   const [budgetStartDate, setBudgetStartDate] = useState('');
   const [budgetEndDate, setBudgetEndDate] = useState('');
+  const [categoryBudgets, setCategoryBudgets] = useState<any[]>([]);
 
   // Category Detail Modal State
   const [detailCategory, setDetailCategory] = useState<Category | null>(null);
@@ -95,13 +109,22 @@ export function Categories() {
   const [detailTransactions, setDetailTransactions] = useState<any[]>([]);
   const [isDetailLoading, setIsDetailLoading] = useState(false);
 
+  const parseMoneyInput = (value: string) => value.replace(/[^\d]/g, '');
+  const formatMoneyInput = (value: string) => {
+    const digits = parseMoneyInput(value);
+    return digits ? Number(digits).toLocaleString('vi-VN') : '';
+  };
+  const appendMoneyShortcut = (suffix: string) => {
+    setBudgetAmountLimit((current) => `${parseMoneyInput(current)}${suffix}`);
+  };
+
   const handleViewDetails = async (category: Category) => {
     setDetailCategory(category);
     setIsDetailLoading(true);
     try {
       // Fetch budget history
-      const budgetData = await api.get(`/api/budgets/history?categoryId=${category.id}`);
-      setDetailBudgets(budgetData.items || []);
+      const budgetData = await api.get('/api/budgets');
+      setDetailBudgets((budgetData || []).filter((item: any) => item.categoryId === category.id));
 
       // Fetch recent transactions
       const txData = await api.get(`/api/transactions?categoryId=${category.id}&limit=5`);
@@ -111,6 +134,81 @@ export function Categories() {
     } finally {
       setIsDetailLoading(false);
     }
+  };
+
+  const resetBudgetForm = () => {
+    setEditingBudgetId(null);
+    setBudgetAmountLimit('');
+    setBudgetStartDate('');
+    setBudgetEndDate('');
+  };
+
+  const openAddCategory = (categoryType: 'EXPENSE' | 'INCOME') => {
+    setName('');
+    setType(categoryType);
+    setIcon(categoryType === 'EXPENSE' ? 'shopping-bag' : 'circle-dollar-sign');
+    setColor(categoryType === 'EXPENSE' ? '#EA580C' : '#059669');
+    setError('');
+    setCategoryBudgets([]);
+    resetBudgetForm();
+    setIsAddModalOpen(true);
+  };
+
+  const loadCategoryBudgets = async (categoryId: string) => {
+    const budgetData = await api.get('/api/budgets');
+    const categoryBudgetItems = (budgetData || []).filter((item: any) => item.categoryId === categoryId);
+    setCategoryBudgets(categoryBudgetItems);
+    return categoryBudgetItems;
+  };
+
+  const openEditCategory = async (category: Category, budgetToEdit?: any) => {
+    setEditingCategory(category);
+    setName(category.name);
+    setType(category.type as 'EXPENSE' | 'INCOME');
+    setIcon(category.icon);
+    setColor(category.color);
+    setError('');
+    resetBudgetForm();
+    setCategoryBudgets([]);
+    setIsEditModalOpen(true);
+
+    if (category.type === 'EXPENSE') {
+      await loadCategoryBudgets(category.id);
+    }
+
+    if (budgetToEdit) {
+      setEditingBudgetId(budgetToEdit.id);
+      setBudgetAmountLimit(String(budgetToEdit.amountLimit));
+      setBudgetStartDate(budgetToEdit.startDate);
+      setBudgetEndDate(budgetToEdit.endDate);
+    }
+  };
+
+  const handleSaveBudget = async () => {
+    if (!editingCategory || !budgetAmountLimit) return;
+    if (!budgetStartDate || !budgetEndDate) {
+      setError('Vui lòng chọn ngày bắt đầu và ngày kết thúc ngân sách.');
+      return;
+    }
+
+    const payload = {
+      amountLimit: parseFloat(budgetAmountLimit),
+      startDate: budgetStartDate,
+      endDate: budgetEndDate,
+    };
+
+    if (editingBudgetId) {
+      await api.put(`/api/budgets/${editingBudgetId}`, payload);
+    } else {
+      await api.post('/api/budgets', {
+        categoryId: editingCategory.id,
+        ...payload,
+      });
+    }
+
+    await loadCategoryBudgets(editingCategory.id);
+    resetBudgetForm();
+    fetchCategories();
   };
 
   const fetchCategories = async (
@@ -155,15 +253,29 @@ export function Categories() {
     setIsSubmitting(true);
     setError('');
     try {
-      await api.post('/api/categories', {
+      if (type === 'EXPENSE' && budgetAmountLimit && (!budgetStartDate || !budgetEndDate)) {
+        setError('Vui lòng chọn ngày bắt đầu và ngày kết thúc ngân sách.');
+        return;
+      }
+
+      const createdCategory = await api.post('/api/categories', {
         name,
         type,
         icon,
         color
       });
+      if (type === 'EXPENSE' && budgetAmountLimit) {
+        await api.post('/api/budgets', {
+          categoryId: createdCategory.id,
+          amountLimit: parseFloat(budgetAmountLimit),
+          startDate: budgetStartDate,
+          endDate: budgetEndDate,
+        });
+      }
       setName('');
       setIcon('utensils');
       setColor('#F59E0B');
+      resetBudgetForm();
       setIsAddModalOpen(false);
       fetchCategories();
     } catch (err: any) {
@@ -189,6 +301,16 @@ export function Categories() {
     if (!window.confirm('Bạn có chắc chắn muốn xóa ngân sách này không?')) return;
     try {
       await api.delete(`/api/budgets/${budgetId}`);
+      if (editingCategory) {
+        await loadCategoryBudgets(editingCategory.id);
+      }
+      if (detailCategory) {
+        const budgetData = await api.get('/api/budgets');
+        setDetailBudgets((budgetData || []).filter((item: any) => item.categoryId === detailCategory.id));
+      }
+      if (editingBudgetId === budgetId) {
+        resetBudgetForm();
+      }
       fetchCategories();
     } catch (err: any) {
       alert(err.message || 'Xóa ngân sách thất bại.');
@@ -209,6 +331,26 @@ export function Categories() {
         return <Briefcase className="w-5 h-5" />;
       case 'gift':
         return <Gift className="w-5 h-5" />;
+      case 'heart-pulse':
+        return <HeartPulse className="w-5 h-5" />;
+      case 'plane':
+        return <Plane className="w-5 h-5" />;
+      case 'home':
+        return <Home className="w-5 h-5" />;
+      case 'receipt':
+        return <Receipt className="w-5 h-5" />;
+      case 'coffee':
+        return <Coffee className="w-5 h-5" />;
+      case 'graduation-cap':
+        return <GraduationCap className="w-5 h-5" />;
+      case 'piggy-bank':
+        return <PiggyBank className="w-5 h-5" />;
+      case 'wallet-cards':
+        return <WalletCards className="w-5 h-5" />;
+      case 'circle-dollar-sign':
+        return <CircleDollarSign className="w-5 h-5" />;
+      case 'medical-plus':
+        return <Plus className="w-5 h-5" />;
       default:
         return <div className="w-5 h-5 rounded-full bg-slate-200" />;
     }
@@ -219,13 +361,36 @@ export function Categories() {
 
   const colorPresets = [
     '#F59E0B',
-    '#3B82F6',
+    '#2563EB',
     '#EC4899',
-    '#8B5CF6',
-    '#10B981',
-    '#14B8A6',
-    '#EF4444',
-    '#64748B'
+    '#7C3AED',
+    '#059669',
+    '#0891B2',
+    '#DC2626',
+    '#475569',
+    '#EA580C',
+    '#16A34A',
+    '#9333EA',
+    '#0F766E'
+  ];
+
+  const iconOptions = [
+    { value: 'shopping-bag', label: 'Mua sam' },
+    { value: 'medical-plus', label: 'Y te dau cong' },
+    { value: 'heart-pulse', label: 'Y te' },
+    { value: 'utensils', label: 'An uong' },
+    { value: 'plane', label: 'Du lich' },
+    { value: 'receipt', label: 'Chi phí cố định' },
+    { value: 'zap', label: 'Dien nuoc' },
+    { value: 'car', label: 'Di chuyen' },
+    { value: 'coffee', label: 'Ca phe' },
+    { value: 'graduation-cap', label: 'Giao duc' },
+    { value: 'home', label: 'Nha cua' },
+    { value: 'wallet-cards', label: 'Vi/Tai khoan' },
+    { value: 'briefcase', label: 'Cong viec' },
+    { value: 'gift', label: 'Qua tang' },
+    { value: 'piggy-bank', label: 'Tiet kiem' },
+    { value: 'circle-dollar-sign', label: 'Thu nhap' },
   ];
 
   const CategoryList = ({ cats }: { cats: Category[] }) => (
@@ -235,9 +400,8 @@ export function Categories() {
         const totalSpent = category.totalSpent || 0;
         const hasBudget = !!budget;
         
-        const percentUsed = hasBudget && budget.amountLimit > 0
-          ? Math.round((totalSpent / budget.amountLimit) * 100)
-          : 0;
+        const budgetSpent = hasBudget ? budget.amountSpent : 0;
+        const percentUsed = hasBudget ? budget.percentUsed : 0;
         const barPercent = Math.min(percentUsed, 100);
 
         let statusText = 'Trong ngân sách';
@@ -259,7 +423,7 @@ export function Categories() {
           }
         }
 
-        const remaining = hasBudget ? Math.round(budget.amountLimit - totalSpent) : 0;
+        const remaining = hasBudget ? Math.round(budget.amountLimit - budgetSpent) : 0;
 
         return (
           <div
@@ -287,16 +451,7 @@ export function Categories() {
                   <button
                     onClick={(e) => {
                       e.stopPropagation();
-                      setEditingCategory(category);
-                      setEditingBudgetId(category.currentBudget?.id ?? null);
-                      setBudgetAmountLimit(category.currentBudget?.amountLimit.toString() ?? '');
-                      setBudgetStartDate(category.currentBudget?.startDate ?? '');
-                      setBudgetEndDate(category.currentBudget?.endDate ?? '');
-                      setIsEditModalOpen(true);
-                      setName(category.name);
-                      setType(category.type as 'EXPENSE' | 'INCOME');
-                      setIcon(category.icon);
-                      setColor(category.color);
+                      openEditCategory(category);
                     }}
                     className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-md transition-colors"
                   >
@@ -318,7 +473,7 @@ export function Categories() {
               {hasBudget ? (
                 <div className="space-y-2.5 mt-2">
                   <div className="flex justify-between items-baseline text-xs text-slate-500">
-                    <span>Tổng chi: <strong className="text-slate-800 font-semibold">{formatVND(totalSpent)}</strong></span>
+                    <span>Đã dùng: <strong className="text-slate-800 font-semibold">{formatVND(budgetSpent)}</strong></span>
                     <span>ngân sách: <strong className="text-slate-800 font-semibold">{formatVND(budget.amountLimit)}</strong></span>
                   </div>
 
@@ -461,8 +616,7 @@ export function Categories() {
                 </div>
                 <button
                   onClick={() => {
-                    setType('EXPENSE');
-                    setIsAddModalOpen(true);
+                    openAddCategory('EXPENSE');
                   }}
                   className="btn-primary py-1.5 px-3 text-sm flex items-center gap-1"
                 >
@@ -477,8 +631,7 @@ export function Categories() {
                   <div className="col-span-2">
                     <button
                       onClick={() => {
-                        setType('EXPENSE');
-                        setIsAddModalOpen(true);
+                        openAddCategory('EXPENSE');
                       }}
                       className="w-full card p-4 border-2 border-dashed border-slate-200 bg-slate-50 hover:bg-slate-100 hover:border-emerald-400 transition-colors flex items-center justify-center text-slate-500 hover:text-emerald-600 group min-h-[74px]"
                     >
@@ -503,8 +656,7 @@ export function Categories() {
                 </div>
                 <button
                   onClick={() => {
-                    setType('INCOME');
-                    setIsAddModalOpen(true);
+                    openAddCategory('INCOME');
                   }}
                   className="btn-primary py-1.5 px-3 text-sm flex items-center gap-1"
                 >
@@ -517,10 +669,9 @@ export function Categories() {
                   <CategoryList cats={incomeCategories} />
                 ) : (
                   <button
-                    onClick={() => {
-                      setType('INCOME');
-                      setIsAddModalOpen(true);
-                    }}
+                      onClick={() => {
+                        openAddCategory('INCOME');
+                      }}
                     className="card p-4 border-2 border-dashed border-slate-200 bg-slate-50 hover:bg-slate-100 hover:border-emerald-400 transition-colors flex items-center justify-center text-slate-500 hover:text-emerald-600 group min-h-[74px]"
                   >
                     <Plus className="w-5 h-5 mr-2 group-hover:scale-110 transition-transform" />
@@ -549,8 +700,7 @@ export function Categories() {
               </div>
               <button
                 onClick={() => {
-                  setType(activeTab);
-                  setIsAddModalOpen(true);
+                  openAddCategory(activeTab);
                 }}
                 className="btn-primary p-2.5 rounded-xl flex items-center justify-center"
               >
@@ -569,7 +719,10 @@ export function Categories() {
         <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl relative animate-in fade-in zoom-in-95 duration-150">
             <button
-              onClick={() => setIsAddModalOpen(false)}
+              onClick={() => {
+                setIsAddModalOpen(false);
+                resetBudgetForm();
+              }}
               className="absolute top-4 right-4 text-slate-400 hover:text-slate-600"
             >
               <X className="w-5 h-5" />
@@ -627,6 +780,9 @@ export function Categories() {
                   <option value="zap">Dịch vụ tiện ích (zap)</option>
                   <option value="briefcase">Công việc (briefcase)</option>
                   <option value="gift">Quà tặng (gift)</option>
+                  {iconOptions.map((option) => (
+                    <option key={option.value} value={option.value}>{option.label}</option>
+                  ))}
                 </select>
               </div>
 
@@ -647,10 +803,64 @@ export function Categories() {
                 </div>
               </div>
 
+              {type === 'EXPENSE' && (
+                <div className="border-t border-slate-200 pt-4 space-y-3">
+                  <h4 className="text-sm font-semibold text-slate-700 flex items-center">
+                    <Target className="w-4 h-4 mr-2" />
+                    Ngân sách ban đầu
+                  </h4>
+                  <div>
+                    <label className="block text-sm font-medium text-slate-700 mb-1">
+                      Ngân sách (VND)
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={formatMoneyInput(budgetAmountLimit)}
+                      onChange={(e) => setBudgetAmountLimit(parseMoneyInput(e.target.value))}
+                      className="input-field"
+                      placeholder="Ví dụ: 2.000.000"
+                    />
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      <button type="button" onClick={() => appendMoneyShortcut('000')} className="px-2 py-1 text-xs rounded-md bg-slate-100 text-slate-600 hover:bg-slate-200">+000</button>
+                      <button type="button" onClick={() => appendMoneyShortcut('000000')} className="px-2 py-1 text-xs rounded-md bg-slate-100 text-slate-600 hover:bg-slate-200">+000.000</button>
+                      <button type="button" onClick={() => setBudgetAmountLimit('1000000')} className="px-2 py-1 text-xs rounded-md bg-slate-100 text-slate-600 hover:bg-slate-200">1.000.000</button>
+                    </div>
+                  </div>
+                  {budgetAmountLimit && (
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-sm font-medium text-slate-700 mb-1">Từ ngày</label>
+                        <input
+                          type="date"
+                          value={budgetStartDate}
+                          onChange={(e) => setBudgetStartDate(e.target.value)}
+                          className="input-field"
+                          required
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-sm font-medium text-slate-700 mb-1">Đến ngày</label>
+                        <input
+                          type="date"
+                          value={budgetEndDate}
+                          onChange={(e) => setBudgetEndDate(e.target.value)}
+                          className="input-field"
+                          required
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
               <div className="flex gap-3 pt-2">
                 <button
                   type="button"
-                  onClick={() => setIsAddModalOpen(false)}
+                  onClick={() => {
+                    setIsAddModalOpen(false);
+                    resetBudgetForm();
+                  }}
                   className="btn-secondary flex-1"
                 >
                   Hủy
@@ -675,6 +885,8 @@ export function Categories() {
               onClick={() => {
                 setIsEditModalOpen(false);
                 setEditingCategory(null);
+                setCategoryBudgets([]);
+                resetBudgetForm();
               }}
               className="absolute top-4 right-4 text-slate-400 hover:text-slate-600"
             >
@@ -701,7 +913,7 @@ export function Categories() {
                   color
                 });
 
-                if (budgetAmountLimit) {
+                if (false && budgetAmountLimit) {
                   if (editingBudgetId) {
                     await api.put(`/api/budgets/${editingBudgetId}`, {
                       amountLimit: parseFloat(budgetAmountLimit),
@@ -722,6 +934,7 @@ export function Categories() {
 
                 setIsEditModalOpen(false);
                 setEditingCategory(null);
+                setCategoryBudgets([]);
                 setEditingBudgetId(null);
                 setName('');
                 setIcon('utensils');
@@ -778,6 +991,9 @@ export function Categories() {
                   <option value="zap">Dịch vụ tiện ích (zap)</option>
                   <option value="briefcase">Công việc (briefcase)</option>
                   <option value="gift">Quà tặng (gift)</option>
+                  {iconOptions.map((option) => (
+                    <option key={option.value} value={option.value}>{option.label}</option>
+                  ))}
                 </select>
               </div>
 
@@ -798,7 +1014,148 @@ export function Categories() {
                 </div>
               </div>
 
-              {(type === 'EXPENSE' || editingBudgetId) && (
+              {type === 'EXPENSE' && (
+                <div className="border-t border-slate-200 pt-4 mt-4 space-y-4">
+                  <div className="flex items-center justify-between">
+                    <h4 className="text-sm font-semibold text-slate-700 flex items-center">
+                      <Target className="w-4 h-4 mr-2" />
+                      Ngân sách theo giai đoạn
+                    </h4>
+                    <button
+                      type="button"
+                      onClick={resetBudgetForm}
+                      className="text-xs font-semibold text-emerald-600 hover:text-emerald-700"
+                    >
+                      Thêm mới
+                    </button>
+                  </div>
+
+                  {categoryBudgets.length > 0 ? (
+                    <div className="border border-slate-100 rounded-lg overflow-hidden">
+                      <div className="max-h-40 overflow-y-auto divide-y divide-slate-100">
+                        {categoryBudgets.map((item) => (
+                          <div key={item.id} className="flex items-center justify-between gap-3 p-3">
+                            <div className="min-w-0">
+                              <p className="text-xs font-semibold text-slate-800">{formatVND(item.amountLimit)}</p>
+                              <p className="text-[11px] text-slate-500">{item.startDate} - {item.endDate}</p>
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingBudgetId(item.id);
+                                  setBudgetAmountLimit(String(item.amountLimit));
+                                  setBudgetStartDate(item.startDate);
+                                  setBudgetEndDate(item.endDate);
+                                }}
+                                className="p-1.5 text-slate-500 hover:text-slate-800 hover:bg-slate-100 rounded-md"
+                                title="Sửa ngân sách"
+                              >
+                                <Edit2 className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteBudget(item.id)}
+                                className="p-1.5 text-slate-500 hover:text-red-600 hover:bg-red-50 rounded-md"
+                                title="Xóa ngân sách"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="rounded-lg border border-dashed border-slate-200 bg-slate-50 p-3 text-xs text-slate-500">
+                      Chưa có ngân sách nào cho danh mục này.
+                    </div>
+                  )}
+
+                  <div className="rounded-lg border border-slate-100 bg-slate-50 p-3 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold text-slate-700">
+                        {editingBudgetId ? 'Sửa giai đoạn ngân sách' : 'Thêm giai đoạn ngân sách'}
+                      </span>
+                      {editingBudgetId && (
+                        <button
+                          type="button"
+                          onClick={resetBudgetForm}
+                          className="text-xs text-slate-500 hover:text-slate-700"
+                        >
+                          Hủy sửa
+                        </button>
+                      )}
+                    </div>
+
+                    <div>
+                      <label className="block text-sm font-medium text-slate-700 mb-1">
+                        Ngân sách (VND)
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        value={formatMoneyInput(budgetAmountLimit)}
+                        onChange={(e) => setBudgetAmountLimit(parseMoneyInput(e.target.value))}
+                        className="input-field"
+                        placeholder="Ví dụ: 10.000.000"
+                      />
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        <button type="button" onClick={() => appendMoneyShortcut('000')} className="px-2 py-1 text-xs rounded-md bg-white text-slate-600 border border-slate-200 hover:bg-slate-100">+000</button>
+                        <button type="button" onClick={() => appendMoneyShortcut('000000')} className="px-2 py-1 text-xs rounded-md bg-white text-slate-600 border border-slate-200 hover:bg-slate-100">+000.000</button>
+                        <button type="button" onClick={() => setBudgetAmountLimit('1000000')} className="px-2 py-1 text-xs rounded-md bg-white text-slate-600 border border-slate-200 hover:bg-slate-100">1.000.000</button>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-sm font-medium text-slate-700 mb-1">
+                          Từ ngày
+                        </label>
+                        <input
+                          type="date"
+                          value={budgetStartDate}
+                          onChange={(e) => setBudgetStartDate(e.target.value)}
+                          className="input-field"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-sm font-medium text-slate-700 mb-1">
+                          Đến ngày
+                        </label>
+                        <input
+                          type="date"
+                          value={budgetEndDate}
+                          onChange={(e) => setBudgetEndDate(e.target.value)}
+                          className="input-field"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={handleSaveBudget}
+                        disabled={!budgetAmountLimit || !budgetStartDate || !budgetEndDate || isSubmitting}
+                        className="btn-primary flex-1 py-2 text-sm disabled:opacity-60 disabled:cursor-not-allowed"
+                      >
+                        {editingBudgetId ? 'Cập nhật ngân sách' : 'Thêm ngân sách'}
+                      </button>
+                      {editingBudgetId && (
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteBudget(editingBudgetId)}
+                          className="btn-secondary px-3 py-2 text-sm text-red-600 hover:text-red-700"
+                        >
+                          Xóa
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {false && (
                 <>
                   <div className="border-t border-slate-200 pt-4 mt-4">
                     <h4 className="text-sm font-semibold text-slate-700 mb-3 flex items-center">
@@ -876,10 +1233,8 @@ export function Categories() {
                   onClick={() => {
                     setIsEditModalOpen(false);
                     setEditingCategory(null);
-                    setEditingBudgetId(null);
-                    setBudgetAmountLimit('');
-                    setBudgetStartDate('');
-                    setBudgetEndDate('');
+                    setCategoryBudgets([]);
+                    resetBudgetForm();
                   }}
                   className="btn-secondary flex-1"
                 >
@@ -1017,6 +1372,29 @@ export function Categories() {
                                       <span className={`inline-block px-1.5 py-0.5 rounded border text-[10px] font-bold ${badgeColor}`}>
                                         {item.percentUsed}%
                                       </span>
+                                    </td>
+                                    <td className="px-4 py-3 text-right text-xs">
+                                      <div className="flex justify-end gap-1">
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setDetailCategory(null);
+                                            openEditCategory(detailCategory, item);
+                                          }}
+                                          className="p-1.5 text-slate-500 hover:text-slate-800 hover:bg-slate-100 rounded-md"
+                                          title="Sửa ngân sách"
+                                        >
+                                          <Edit2 className="w-3.5 h-3.5" />
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleDeleteBudget(item.id)}
+                                          className="p-1.5 text-slate-500 hover:text-red-600 hover:bg-red-50 rounded-md"
+                                          title="Xóa ngân sách"
+                                        >
+                                          <Trash2 className="w-3.5 h-3.5" />
+                                        </button>
+                                      </div>
                                     </td>
                                   </tr>
                                 );

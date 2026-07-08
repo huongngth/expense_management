@@ -8,6 +8,178 @@ const prisma = new PrismaClient();
 // Apply auth middleware to all endpoints in this file
 router.use(authenticateToken);
 
+const endOfDay = (date: Date) => {
+  const result = new Date(date);
+  result.setHours(23, 59, 59, 999);
+  return result;
+};
+
+const sumCategoryTransactions = async (
+  userId: string,
+  categoryId: string,
+  type: string,
+  startDate?: Date,
+  endDate?: Date
+) => {
+  const where: any = { userId, categoryId, type };
+  if (startDate || endDate) {
+    where.transactionDate = {};
+    if (startDate) where.transactionDate.gte = startDate;
+    if (endDate) where.transactionDate.lte = endDate;
+  }
+
+  const aggregate = await prisma.transaction.aggregate({
+    where,
+    _sum: { amount: true },
+  });
+
+  return aggregate._sum.amount || 0;
+};
+
+const isDateInsideRange = (date: Date, startDate: Date, endDate: Date) => {
+  const time = date.getTime();
+  return time >= startDate.getTime() && time <= endOfDay(endDate).getTime();
+};
+
+const isDateCoveredByAnyBudget = (date: Date, budgets: any[]) => {
+  return budgets.some((budget) => isDateInsideRange(date, budget.startDate, budget.endDate));
+};
+
+const getBudgetLimitForPeriod = async (
+  userId: string,
+  categoryId: string,
+  type: string,
+  budget: any,
+  periodStart: Date
+) => {
+  const startsBeforePeriod = budget.startDate.getTime() < periodStart.getTime();
+  if (!startsBeforePeriod) return budget.amountLimit;
+
+  const prePeriodEnd = new Date(periodStart.getTime() - 1);
+  const spentBeforePeriod = prePeriodEnd >= budget.startDate
+    ? await sumCategoryTransactions(userId, categoryId, type, budget.startDate, prePeriodEnd)
+    : 0;
+
+  return Math.max(budget.amountLimit - spentBeforePeriod, 0);
+};
+
+const sumTransactionsCoveredByBudgets = async (
+  userId: string,
+  categoryId: string,
+  type: string,
+  budgets: any[],
+  startDate?: Date,
+  endDate?: Date
+) => {
+  const where: any = { userId, categoryId, type };
+  if (startDate || endDate) {
+    where.transactionDate = {};
+    if (startDate) where.transactionDate.gte = startDate;
+    if (endDate) where.transactionDate.lte = endDate;
+  }
+
+  const transactions = await prisma.transaction.findMany({
+    where,
+    select: { amount: true, transactionDate: true },
+  });
+
+  return transactions.reduce((sum, transaction) => {
+    return isDateCoveredByAnyBudget(transaction.transactionDate, budgets)
+      ? sum + transaction.amount
+      : sum;
+  }, 0);
+};
+
+const calculatePeriodBudget = async (
+  userId: string,
+  categoryId: string,
+  type: string,
+  periodStart: Date,
+  periodEnd: Date
+) => {
+  const budgets = await prisma.budget.findMany({
+    where: {
+      userId,
+      categoryId,
+      startDate: { lte: periodEnd },
+      endDate: { gte: periodStart },
+    },
+    orderBy: { startDate: 'asc' },
+  });
+
+  if (budgets.length === 0) return null;
+
+  let amountLimit = 0;
+  let originalAmountLimit = 0;
+
+  for (const budget of budgets) {
+    originalAmountLimit += budget.amountLimit;
+    amountLimit += await getBudgetLimitForPeriod(userId, categoryId, type, budget, periodStart);
+  }
+
+  const amountSpent = await sumTransactionsCoveredByBudgets(
+    userId,
+    categoryId,
+    type,
+    budgets,
+    periodStart,
+    periodEnd
+  );
+  const percentUsed = amountLimit > 0 ? Math.round((amountSpent / amountLimit) * 100) : 0;
+
+  return {
+    id: budgets.map((budget) => budget.id).join(','),
+    amountLimit,
+    originalAmountLimit,
+    amountSpent,
+    percentUsed,
+    startDate: budgets[0].startDate.toISOString().split('T')[0],
+    endDate: budgets[budgets.length - 1].endDate.toISOString().split('T')[0],
+    budgetCount: budgets.length,
+  };
+};
+
+const calculateCumulativeBudget = async (
+  userId: string,
+  categoryId: string,
+  type: string,
+  totalSpent: number
+) => {
+  const budgets = await prisma.budget.findMany({
+    where: { userId, categoryId },
+    orderBy: { startDate: 'asc' },
+  });
+
+  if (budgets.length === 0) return null;
+
+  const transactions = await prisma.transaction.findMany({
+    where: { userId, categoryId, type },
+    select: { amount: true, transactionDate: true },
+  });
+
+  const uncoveredSpent = transactions.reduce((sum, transaction) => {
+    return isDateCoveredByAnyBudget(transaction.transactionDate, budgets)
+      ? sum
+      : sum + transaction.amount;
+  }, 0);
+
+  const configuredLimit = budgets.reduce((sum, budget) => sum + budget.amountLimit, 0);
+  const amountLimit = configuredLimit + uncoveredSpent;
+  const percentUsed = amountLimit > 0 ? Math.round((totalSpent / amountLimit) * 100) : 0;
+
+  return {
+    id: budgets.map((budget) => budget.id).join(','),
+    amountLimit,
+    configuredLimit,
+    uncoveredSpent,
+    amountSpent: totalSpent,
+    percentUsed,
+    startDate: budgets[0].startDate.toISOString().split('T')[0],
+    endDate: budgets[budgets.length - 1].endDate.toISOString().split('T')[0],
+    budgetCount: budgets.length,
+  };
+};
+
 // GET /api/categories
 router.get('/', async (req: Request, res: Response) => {
   try {
@@ -21,8 +193,7 @@ router.get('/', async (req: Request, res: Response) => {
       parsedStartDate = new Date(String(startDate));
     }
     if (endDate) {
-      parsedEndDate = new Date(String(endDate));
-      parsedEndDate.setHours(23, 59, 59, 999);
+      parsedEndDate = endOfDay(new Date(String(endDate)));
     }
 
     const categories = await prisma.category.findMany({
@@ -33,70 +204,13 @@ router.get('/', async (req: Request, res: Response) => {
     const enriched: any[] = [];
 
     for (const c of categories) {
-      // total amount for category (filtered by date range if provided)
-      const whereTx: any = { userId, categoryId: c.id, type: c.type };
-      if (parsedStartDate || parsedEndDate) {
-        whereTx.transactionDate = {};
-        if (parsedStartDate) whereTx.transactionDate.gte = parsedStartDate;
-        if (parsedEndDate) whereTx.transactionDate.lte = parsedEndDate;
-      }
-
-      const agg = await prisma.transaction.aggregate({
-        where: whereTx,
-        _sum: { amount: true },
-      });
-      const totalSpent = agg._sum.amount || 0;
-
-      // find active budget for this category (overlapping with query range or active now)
-      let activeBudget = null;
-      if (parsedStartDate && parsedEndDate) {
-        activeBudget = await prisma.budget.findFirst({
-          where: {
-            userId,
-            categoryId: c.id,
-            startDate: { lte: parsedEndDate },
-            endDate: { gte: parsedStartDate },
-          },
-        });
-      } else {
-        const now = new Date();
-        activeBudget = await prisma.budget.findFirst({
-          where: {
-            userId,
-            categoryId: c.id,
-            startDate: { lte: now },
-            endDate: { gte: now },
-          },
-        });
-      }
-
+      const totalSpent = await sumCategoryTransactions(userId, c.id, c.type, parsedStartDate, parsedEndDate);
       let budgetInfo = null;
-      if (activeBudget) {
-        let amountSpent = 0;
-        if (parsedStartDate && parsedEndDate) {
-          amountSpent = totalSpent;
-        } else {
-          const bAgg = await prisma.transaction.aggregate({
-            where: {
-              userId,
-              categoryId: c.id,
-              type: c.type,
-              transactionDate: { gte: activeBudget.startDate, lte: activeBudget.endDate },
-            },
-            _sum: { amount: true },
-          });
-          amountSpent = bAgg._sum.amount || 0;
-        }
 
-        const percentUsed = activeBudget.amountLimit > 0 ? Math.round((amountSpent / activeBudget.amountLimit) * 100) : 0;
-        budgetInfo = {
-          id: activeBudget.id,
-          amountLimit: activeBudget.amountLimit,
-          amountSpent,
-          percentUsed,
-          startDate: activeBudget.startDate.toISOString().split('T')[0],
-          endDate: activeBudget.endDate.toISOString().split('T')[0],
-        };
+      if (parsedStartDate && parsedEndDate) {
+        budgetInfo = await calculatePeriodBudget(userId, c.id, c.type, parsedStartDate, parsedEndDate);
+      } else {
+        budgetInfo = await calculateCumulativeBudget(userId, c.id, c.type, totalSpent);
       }
 
       enriched.push({

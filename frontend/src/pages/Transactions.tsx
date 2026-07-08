@@ -75,6 +75,15 @@ export function Transactions() {
   const [error, setError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  const parseMoneyInput = (value: string) => value.replace(/[^\d]/g, '');
+  const formatMoneyInput = (value: string) => {
+    const digits = parseMoneyInput(value);
+    return digits ? Number(digits).toLocaleString('vi-VN') : '';
+  };
+  const appendAmountShortcut = (suffix: string) => {
+    setAmount((current) => `${parseMoneyInput(current)}${suffix}`);
+  };
+
   const fetchFiltersData = async () => {
     try {
       const [catsData, accsData] = await Promise.all([
@@ -558,13 +567,19 @@ export function Transactions() {
                     Số tiền (VND)
                   </label>
                   <input
-                    type="number"
+                    type="text"
+                    inputMode="numeric"
                     required
-                    value={amount}
-                    onChange={(e) => setAmount(e.target.value)}
+                    value={formatMoneyInput(amount)}
+                    onChange={(e) => setAmount(parseMoneyInput(e.target.value))}
                     className="input-field"
-                    placeholder="Ví dụ: 50000"
+                    placeholder="Ví dụ: 2.000.000"
                   />
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    <button type="button" onClick={() => appendAmountShortcut('000')} className="px-2 py-1 text-xs rounded-md bg-slate-100 text-slate-600 hover:bg-slate-200">+000</button>
+                    <button type="button" onClick={() => appendAmountShortcut('000000')} className="px-2 py-1 text-xs rounded-md bg-slate-100 text-slate-600 hover:bg-slate-200">+000.000</button>
+                    <button type="button" onClick={() => setAmount('1000000')} className="px-2 py-1 text-xs rounded-md bg-slate-100 text-slate-600 hover:bg-slate-200">1.000.000</button>
+                  </div>
                 </div>
               </div>
 
