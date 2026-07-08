@@ -26,7 +26,7 @@ The system is structured as a decoupled monorepo:
 
 ## Onboarding Guide: Getting Started
 
-Follow these steps to spin up the local development environment.
+Follow these steps to spin up the local development environment. Run `cd backend` or `cd frontend` only from the project root (`Quan_ly_thu_chi_ca_nhan_2`). If your prompt already ends with `\backend>` or `\frontend>`, stay there and run the `npm.cmd` command directly.
 
 ### Prerequisites
 
@@ -34,46 +34,60 @@ Make sure you have **Node.js** (v18+ recommended) installed on your system.
 
 ### 1. Setup the Backend Database & Server
 
-Navigate to the `backend` folder to configure the DB and boot the API server:
+Open a terminal at the project root, then navigate to the `backend` folder to configure the DB and boot the API server:
 
-```bash
+```powershell
 # Move to the backend folder
 cd backend
 
 # Install dependencies
-npm install
+npm.cmd install
 
 # Run database migrations and generate the Prisma client
-npx prisma migrate dev --name init
+npx.cmd prisma migrate dev --name init
 
 # Seed demo data, including July transactions and an internal transfer example
-npm run prisma:seed
+npm.cmd run prisma:seed
 
 # Boot the API server in hot-reload development mode
-npm run dev
+npm.cmd run dev
 ```
 
 * The database is initialized at `backend/prisma/dev.db`.
 * The backend server runs locally on **`http://localhost:5001`**.
-* Run `npm run prisma:seed` after migrations to populate the demo account and dashboard data.
+* Run `npm.cmd run prisma:seed` after migrations to populate the demo account and dashboard data.
 
 ### 2. Setup the Frontend Client
 
-Open a new terminal window/tab and navigate to the `frontend` folder to boot the client:
+Open a new terminal window/tab at the project root, then navigate to the `frontend` folder to boot the client:
 
-```bash
+```powershell
 # Move to the frontend folder
 cd frontend
 
 # Install dependencies
-npm install
+npm.cmd install
 
 # Start the Vite development server
-npm run dev
+npm.cmd run dev
 ```
 
 * The frontend client will run on **`http://localhost:5173`**.
 * Open the link in your web browser to access the application.
+
+If you are already inside `frontend`, do not run `cd frontend` again. Use:
+
+```powershell
+npm.cmd run dev
+```
+
+If you are inside `frontend` and need to start the backend in another terminal, go back to the root first:
+
+```powershell
+cd ..
+cd backend
+npm.cmd run dev
+```
 
 ---
 
